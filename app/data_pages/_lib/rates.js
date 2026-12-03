@@ -35,10 +35,13 @@ export const TENORS = [
 
 export const TREASURY_SOURCE = 'US Treasury daily par yield curve';
 
+const TREASURY_ARCHIVE = 'https://home.treasury.gov/resource-center/data-chart-center/'
+  + 'interest-rates/daily-treasury-rate-archives/';
+
+// Treasury publishes one file per year from 2024; 2020-2023 share one file.
 function treasuryUrl(year) {
-  return 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/'
-    + `daily-treasury-rates.csv/${year}/all?type=daily_treasury_yield_curve`
-    + `&field_tdr_date_value=${year}&page&_format=csv`;
+  const span = year >= 2024 ? String(year) : '2020-2023';
+  return `${TREASURY_ARCHIVE}par-yield-curve-rates-${span}.csv`;
 }
 
 // "11/25/2026" -> "2026-11-25"
@@ -50,12 +53,14 @@ function isoFromUsDate(s) {
 
 export function parseTreasuryCsv(text) {
   return parseCsv(text)
-    .map((row) => {
-      const date = isoFromUsDate(row.Date);
+    .map((raw) => {
+      // The 2020-2023 file writes its headers in lower case, yearly files do not.
+      const row = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k.toLowerCase(), v]));
+      const date = isoFromUsDate(row.date);
       if (!date) return null;
       const y = {};
       for (const t of TENORS) {
-        const v = parseFloat(row[t.col]);
+        const v = parseFloat(row[t.col.toLowerCase()]);
         y[t.label] = Number.isFinite(v) ? v : null;
       }
       return { date, y };
@@ -70,7 +75,8 @@ export async function treasuryYear(year, timeoutMs = 9000) {
   const key = `rates:treasury:${year}`;
   const hit = getCached(key);
   if (hit) return hit;
-  const rows = parseTreasuryCsv(await getText(treasuryUrl(year), {}, timeoutMs));
+  const rows = parseTreasuryCsv(await getText(treasuryUrl(year), {}, timeoutMs))
+    .filter((r) => r.date.startsWith(`${year}-`));
   const isCurrent = year === new Date().getUTCFullYear();
   if (rows.length > 0) setCache(key, rows, isCurrent ? 30 * MIN : 24 * HOUR);
   return rows;
